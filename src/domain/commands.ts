@@ -46,6 +46,8 @@ export type PresentationState = {
   history: CommandLog[];
 };
 
+type ExecutableIntent = Exclude<CommandIntent, { kind: "unknown" | "undo" | "redo" | "reset" }>;
+
 const templateHints: Array<[SceneTemplate, RegExp]> = [
   ["barChart", /\b(bar\s*)?chart|graph|metric|metrics\b/i],
   ["timeline", /\btimeline|roadmap|milestones?\b/i],
@@ -174,7 +176,10 @@ export function parseCommand(input: string): CommandIntent {
 }
 
 export function applyCommand(state: PresentationState, input: string): { state: PresentationState; feedback: CommandFeedback } {
-  const intent = parseCommand(input);
+  return applyCommandIntent(state, input, parseCommand(input));
+}
+
+export function applyCommandIntent(state: PresentationState, input: string, intent: CommandIntent): { state: PresentationState; feedback: CommandFeedback } {
   const at = Date.now();
 
   const withLog = (nextState: PresentationState, feedback: CommandFeedback): PresentationState => ({
@@ -244,7 +249,74 @@ export function applyCommand(state: PresentationState, input: string): { state: 
   };
 }
 
-function produceScene(scene: Scene, intent: Exclude<CommandIntent, { kind: "unknown" | "undo" | "redo" | "reset" }>): Scene | null {
+export function validateCommandIntent(value: unknown): CommandIntent | null {
+  if (!value || typeof value !== "object" || !("kind" in value)) {
+    return null;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.kind !== "string") {
+    return null;
+  }
+
+  switch (candidate.kind) {
+    case "create":
+      return isSceneTemplate(candidate.template) && typeof candidate.topic === "string"
+        ? {
+            kind: "create",
+            template: candidate.template,
+            count: clampCount(typeof candidate.count === "number" ? candidate.count : 3, candidate.template),
+            topic: cleanTitle(candidate.topic)
+          }
+        : null;
+    case "setTitle":
+      return typeof candidate.title === "string" ? { kind: "setTitle", title: cleanTitle(candidate.title) } : null;
+    case "setSubtitle":
+      return typeof candidate.subtitle === "string" ? { kind: "setSubtitle", subtitle: sentenceCase(candidate.subtitle) } : null;
+    case "highlight":
+    case "removeItem":
+      return typeof candidate.index === "number" ? { kind: candidate.kind, index: Math.trunc(candidate.index) } : null;
+    case "addItem":
+      return typeof candidate.label === "string"
+        ? {
+            kind: "addItem",
+            label: cleanTitle(candidate.label),
+            ...(typeof candidate.body === "string" ? { body: sentenceCase(candidate.body) } : {})
+          }
+        : null;
+    case "updateItem":
+      return typeof candidate.index === "number" && (typeof candidate.label === "string" || typeof candidate.body === "string")
+        ? {
+            kind: "updateItem",
+            index: Math.trunc(candidate.index),
+            ...(typeof candidate.label === "string" ? { label: cleanTitle(candidate.label) } : {}),
+            ...(typeof candidate.body === "string" ? { body: sentenceCase(candidate.body) } : {})
+          }
+        : null;
+    case "changeTemplate":
+      return isSceneTemplate(candidate.template) ? { kind: "changeTemplate", template: candidate.template } : null;
+    case "setTheme":
+      return isThemeName(candidate.theme) || isAccent(candidate.accent)
+        ? {
+            kind: "setTheme",
+            ...(isThemeName(candidate.theme) ? { theme: candidate.theme } : {}),
+            ...(isAccent(candidate.accent) ? { accent: candidate.accent } : {})
+          }
+        : null;
+    case "simplify":
+    case "elaborate":
+    case "undo":
+    case "redo":
+    case "reset":
+      return { kind: candidate.kind };
+    case "unknown":
+      return typeof candidate.reason === "string" ? { kind: "unknown", reason: candidate.reason } : null;
+    default:
+      return null;
+  }
+}
+
+function produceScene(scene: Scene, intent: ExecutableIntent): Scene | null {
   if (intent.kind === "create") {
     return createSceneFromIntent(intent.template, intent.count, intent.topic);
   }
@@ -399,7 +471,7 @@ function detectTemplate(input: string): SceneTemplate | null {
 function detectCount(input: string, template: SceneTemplate): number {
   const countMatch = input.match(/\b(\d+)\s*[- ]?(?:step|part|card|item|point|bullet|bar|milestone|phase|pillar|option)s?\b/i);
   const parsed = countMatch?.[1] ? Number(countMatch[1]) : defaultCount(template);
-  return Math.max(1, Math.min(parsed, template === "comparison" ? 2 : 6));
+  return clampCount(parsed, template);
 }
 
 function detectTopic(input: string, template: SceneTemplate): string {
@@ -554,6 +626,10 @@ function readableTemplate(template: SceneTemplate): string {
 
 function defaultCount(template: SceneTemplate): number {
   return template === "comparison" ? 2 : template === "title" || template === "quote" ? 1 : 3;
+}
+
+function clampCount(value: number, template: SceneTemplate): number {
+  return Math.max(1, Math.min(Math.trunc(value), template === "comparison" ? 2 : 6));
 }
 
 function fallbackTopic(template: SceneTemplate): string {
@@ -735,4 +811,16 @@ function detailFor(template: SceneTemplate, label: string, index: number): strin
     return index === 0 ? "Use this side to anchor the current reality." : "Use this side to make the proposed shift concrete.";
   }
   return `${label} should be explained in one clear sentence while the visual stays readable.`;
+}
+
+function isSceneTemplate(value: unknown): value is SceneTemplate {
+  return typeof value === "string" && sceneTemplates.includes(value as SceneTemplate);
+}
+
+function isThemeName(value: unknown): value is Scene["theme"]["name"] {
+  return value === "midnight" || value === "paper" || value === "contrast";
+}
+
+function isAccent(value: unknown): value is Scene["theme"]["accent"] {
+  return value === "cyan" || value === "coral" || value === "lime" || value === "gold";
 }
