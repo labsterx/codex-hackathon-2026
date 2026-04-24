@@ -132,10 +132,8 @@ function ControlView() {
     setFeedback(nextFeedback);
   };
 
-  const toggleVoiceInput = () => {
+  const startVoiceInput = () => {
     if (isListening) {
-      mediaRecorderRef.current?.stop();
-      recognitionRef.current?.stop();
       return;
     }
 
@@ -199,6 +197,14 @@ function ControlView() {
     recognition.start();
   };
 
+  const stopVoiceInput = () => {
+    if (!isListening) {
+      return;
+    }
+    mediaRecorderRef.current?.stop();
+    recognitionRef.current?.stop();
+  };
+
   const startRecordedVoiceInput = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -214,7 +220,7 @@ function ControlView() {
 
       recorder.onstart = () => {
         setIsListening(true);
-        setFeedback({ ok: true, message: "Recording... press the mic again when the command is finished." });
+        setFeedback({ ok: true, message: "Recording... release when finished." });
       };
 
       recorder.onerror = () => {
@@ -240,8 +246,10 @@ function ControlView() {
           return;
         }
 
-        setInput((current) => [current.trim(), transcript].filter(Boolean).join(" "));
-        setFeedback({ ok: true, message: "Voice captured. Review the command, then press Send." });
+        const command = [input.trim(), transcript].filter(Boolean).join(" ");
+        setInput(command);
+        setFeedback({ ok: true, message: "Voice captured. Sending command..." });
+        await submit(command);
       };
 
       recorder.start();
@@ -284,13 +292,39 @@ function ControlView() {
             <button
               className={`voice-button ${isListening ? "is-listening" : ""}`}
               type="button"
-              title={voiceSupported ? "Voice input" : "Voice input unavailable"}
-              aria-label={isListening ? "Stop voice input" : "Start voice input"}
+              title={voiceSupported ? "Hold to talk" : "Voice input unavailable"}
+              aria-label={isListening ? "Release to transcribe" : "Hold to talk"}
               aria-pressed={isListening}
               disabled={!voiceSupported}
-              onClick={toggleVoiceInput}
+              onMouseDown={startVoiceInput}
+              onMouseUp={stopVoiceInput}
+              onMouseLeave={stopVoiceInput}
+              onTouchStart={(event) => {
+                event.preventDefault();
+                startVoiceInput();
+              }}
+              onTouchEnd={(event) => {
+                event.preventDefault();
+                stopVoiceInput();
+              }}
+              onKeyDown={(event) => {
+                if (event.repeat) {
+                  return;
+                }
+                if (event.key === " " || event.key === "Enter") {
+                  event.preventDefault();
+                  startVoiceInput();
+                }
+              }}
+              onKeyUp={(event) => {
+                if (event.key === " " || event.key === "Enter") {
+                  event.preventDefault();
+                  stopVoiceInput();
+                }
+              }}
             >
               <Mic aria-hidden="true" size={18} />
+              <span>{isListening ? "Release" : "Hold"}</span>
             </button>
             <button className="primary-button icon-text-button" type="submit">
               <Send aria-hidden="true" size={18} />
